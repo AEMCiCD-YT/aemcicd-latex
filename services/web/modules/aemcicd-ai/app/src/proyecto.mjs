@@ -65,6 +65,9 @@ export function normalizarHistorial(historial) {
   return turnos
 }
 
+const MAX_DOCUMENTOS_HUELLA = 1000
+const MAX_TEXTO_COMPARAR = 2_000_000
+
 export const NOMBRE_INSTRUCCIONES = 'ia-instrucciones.md'
 export const PLANTILLA_INSTRUCCIONES =
   '# Instrucciones del proyecto\n\nDescribe el tipo de documento, el idioma y las normas de formato que necesitas.\n'
@@ -432,5 +435,37 @@ export function crearLectorProyecto({
     return { id: String(doc._id) }
   }
 
-  return { abrir, preparar, instrucciones, crearInstrucciones }
+  // Actualizar desde un ZIP: el navegador compara el ZIP con el proyecto sin bajar su contenido.
+  // Documentos: SHA-256 del texto tal como lo guarda Overleaf (líneas unidas con \n).
+  // Archivos binarios: el hash de Overleaf (SHA-1 de blob de Git), que el navegador recalcula.
+  async function huellas(projectId) {
+    const s = await abrir(projectId)
+    const rutas = [...s.documentos.keys()]
+    if (rutas.length > MAX_DOCUMENTOS_HUELLA)
+      throw new ErrorEntrada(
+        `El proyecto tiene más de ${MAX_DOCUMENTOS_HUELLA} documentos; actualízalo por partes.`
+      )
+    const documentos = []
+    for (let i = 0; i < rutas.length; i += 10) {
+      const lote = await Promise.all(rutas.slice(i, i + 10).map(r => s.leer(r)))
+      for (const d of lote) documentos.push({ ruta: d.ruta, huella: d.huella })
+    }
+    const archivos = [...s.archivos.values()].map(a => ({
+      ruta: a.ruta,
+      hash: a.hash || null,
+    }))
+    return { documentos, archivos }
+  }
+
+  async function texto(projectId, ruta) {
+    const s = await abrir(projectId)
+    const doc = await s.leer(rutaSegura(ruta))
+    if (doc.texto.length > MAX_TEXTO_COMPARAR)
+      throw new ErrorEntrada(
+        'El archivo es demasiado largo para mostrar diferencias.'
+      )
+    return { texto: doc.texto }
+  }
+
+  return { abrir, preparar, instrucciones, crearInstrucciones, huellas, texto }
 }

@@ -33,6 +33,10 @@ lo cierra al terminar y comprueba:
 - Si falla el registro tras editar, el reintento solo registra y no vuelve a editar.
 - PDF de dos páginas convertido a dos JPEG; PDF de 25 páginas con elección de rango (3–6) y
   estimación previa sin reenviar las imágenes.
+- Actualizar desde un ZIP (dentro de una carpeta, con CRLF y archivos auxiliares): clasifica
+  modificados, nuevos, iguales, solo en el proyecto e ignorados; muestra diferencias; no sube
+  nada antes de confirmar y sube por `/project/:id/upload` con `relativePath` y CSRF.
+- «Hazme una presentación Beamer» en la conversación pide la función `beamer`.
 - Agente: el chat envía archivo, cursor, selección, errores y avisos `Overfull` del log (no el
   texto) y, en la consulta siguiente, el historial; «Todo el proyecto» pide estimación.
 - Jurado en legacy/history-ot, guardado de gráfica sin ejecutarla y ejecución solo al pulsar.

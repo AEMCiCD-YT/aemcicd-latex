@@ -32,6 +32,7 @@ const adaptadores = [
   'use-root-doc',
   'layout-context',
   'detach-compile-context',
+  'file-tree-data-context',
 ]
 const componentes = {
   'ol-button': 'Boton',

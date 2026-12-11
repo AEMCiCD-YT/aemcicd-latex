@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module'
 import { createServer } from 'node:http'
 import { createHash } from 'node:crypto'
+import { deflateRawSync } from 'node:zlib'
 import { readFile, mkdir } from 'node:fs/promises'
 import { resolve, join, basename } from 'node:path'
 import assert from 'node:assert/strict'
@@ -67,8 +68,42 @@ await page.route('**/aemcicd-ai/estado', route =>
     json: { habilitada: true, activada: true, saldo, versionAviso: '2026-11' },
   })
 )
+// Actualizar desde ZIP: el proyecto simulado tiene main.tex, cap1.tex e img/logo.png.
+const MAIN_VIEJO = 'Hola\nmundo'
+const LOGO = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
+const blob = d =>
+  createHash('sha1')
+    .update(Buffer.concat([Buffer.from(`blob ${d.length}\0`), d]))
+    .digest('hex')
+const subidas = []
+await page.route('**/project/*/upload*', async route => {
+  const cuerpo = route.request().postDataBuffer().toString('latin1')
+  const campo = n =>
+    cuerpo.match(new RegExp(`name="${n}"\\r\\n\\r\\n([^\\r]*)`))?.[1]
+  subidas.push({
+    url: route.request().url(),
+    name: campo('name'),
+    relativePath: campo('relativePath'),
+    csrf: route.request().headers()['x-csrf-token'],
+  })
+  return route.fulfill({ json: { success: true } })
+})
 await page.route('**/project/*/aemcicd-ai/*', async route => {
-  const accion = route.request().url().split('/').at(-1)
+  const accion = route.request().url().split('/').at(-1).split('?')[0]
+  if (accion === 'huellas')
+    return route.fulfill({
+      json: {
+        documentos: [
+          {
+            ruta: 'main.tex',
+            huella: createHash('sha256').update(MAIN_VIEJO).digest('hex'),
+          },
+          { ruta: 'cap1.tex', huella: 'x' },
+        ],
+        archivos: [{ ruta: 'img/logo.png', hash: blob(LOGO) }],
+      },
+    })
+  if (accion === 'texto') return route.fulfill({ json: { texto: MAIN_VIEJO } })
   const body =
     route.request().method() === 'POST' ? route.request().postDataJSON() : null
   if (accion === 'archivos')
@@ -482,6 +517,91 @@ try {
   assert.equal(peticiones.at(-1).entrada.imagenes.length, 4)
   assert.equal(estimaciones.at(-1).entrada.paginas, 4)
   assert.equal(estimaciones.at(-1).entrada.imagenes, undefined)
+
+  // Actualizar desde un ZIP (dentro de una carpeta, con CRLF y archivos auxiliares).
+  const zipBuffer = entradas => {
+    const locales = []
+    const central = []
+    let pos = 0
+    for (const [nombre, datos, comprimir] of entradas) {
+      const contenido = comprimir ? deflateRawSync(datos) : datos
+      const n = Buffer.from(nombre)
+      const cab = Buffer.alloc(30)
+      cab.writeUInt32LE(0x04034b50, 0)
+      cab.writeUInt16LE(20, 4)
+      cab.writeUInt16LE(0x800, 6)
+      cab.writeUInt16LE(comprimir ? 8 : 0, 8)
+      cab.writeUInt32LE(contenido.length, 18)
+      cab.writeUInt32LE(datos.length, 22)
+      cab.writeUInt16LE(n.length, 26)
+      locales.push(cab, n, contenido)
+      const c = Buffer.alloc(46)
+      c.writeUInt32LE(0x02014b50, 0)
+      c.writeUInt16LE(20, 4)
+      c.writeUInt16LE(20, 6)
+      c.writeUInt16LE(0x800, 8)
+      c.writeUInt16LE(comprimir ? 8 : 0, 10)
+      c.writeUInt32LE(contenido.length, 20)
+      c.writeUInt32LE(datos.length, 24)
+      c.writeUInt16LE(n.length, 28)
+      c.writeUInt32LE(pos, 42)
+      central.push(c, n)
+      pos += 30 + n.length + contenido.length
+    }
+    const cd = Buffer.concat(central)
+    const fin = Buffer.alloc(22)
+    fin.writeUInt32LE(0x06054b50, 0)
+    fin.writeUInt16LE(entradas.length, 8)
+    fin.writeUInt16LE(entradas.length, 10)
+    fin.writeUInt32LE(cd.length, 12)
+    fin.writeUInt32LE(pos, 16)
+    return Buffer.concat([...locales, cd, fin])
+  }
+  await abrir()
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'tesis.zip',
+    mimeType: 'application/zip',
+    buffer: zipBuffer([
+      ['mi-tesis/main.tex', Buffer.from('Hola\r\nmundo nuevo\r\n'), true],
+      ['mi-tesis/img/logo.png', LOGO, false],
+      ['mi-tesis/capitulos/cap2.tex', Buffer.from('Capítulo 2'), true],
+      ['mi-tesis/main.aux', Buffer.from('aux'), false],
+      ['__MACOSX/mi-tesis/._main.tex', Buffer.from('x'), false],
+    ]),
+  })
+  await page.getByText('Modificados (1)', { exact: true }).waitFor()
+  await page.getByText('Nuevos (1)', { exact: true }).waitFor()
+  await page.getByText('Iguales, no se tocan (1)', { exact: true }).waitFor()
+  await page
+    .getByText('Solo en el proyecto, se conservan (1)', { exact: true })
+    .waitFor()
+  await page.getByText('Ignorados del ZIP (2)', { exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Ver diferencias' }).click()
+  await page.locator('.aemcicd-ai-zip-diff .mas').waitFor()
+  assert.match(
+    await page.locator('.aemcicd-ai-zip-diff').innerText(),
+    /\+ mundo nuevo/
+  )
+  await page.screenshot({ path: join(capturas, 'zip-comparacion.png') })
+  assert.equal(subidas.length, 0, 'no sube nada antes de confirmar')
+  await page.getByRole('button', { name: 'Actualizar 2 archivos' }).click()
+  await page.getByText('Proyecto actualizado (2 archivos).').waitFor()
+  assert.deepEqual(subidas.map(s => [s.name, s.relativePath]).sort(), [
+    ['cap2.tex', 'capitulos/cap2.tex'],
+    ['main.tex', 'null'],
+  ])
+  assert.ok(subidas.every(s => s.url.endsWith('?folder_id=carpeta-raiz')))
+  assert.ok(subidas.every(s => s.csrf === 'csrf-de-prueba'))
+  await page.waitForFunction(() => window.compilaciones >= 1)
+
+  // «Hazme un beamer» en la conversación usa la función que lee todo el proyecto.
+  await abrir()
+  await page
+    .getByLabel('Mensaje para la IA')
+    .fill('Hazme una presentación Beamer del proyecto')
+  await enviar()
+  await page.getByRole('button', { name: 'Consultar con este costo' }).waitFor()
+  assert.equal(estimaciones.at(-1).funcion, 'beamer')
 
   for (const modo of ['', '?history', '?oscuro']) {
     await abrir(modo)

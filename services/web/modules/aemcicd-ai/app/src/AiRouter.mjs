@@ -136,6 +136,19 @@ export default {
       general,
       AiController.crearInstrucciones
     )
+    // Actualizar desde un ZIP: solo quien puede escribir en el proyecto.
+    webRouter.get(
+      '/project/:Project_id/aemcicd-ai/huellas',
+      ...escribir,
+      general,
+      AiController.huellasProyecto
+    )
+    webRouter.get(
+      '/project/:Project_id/aemcicd-ai/texto',
+      ...escribir,
+      general,
+      AiController.textoDocumento
+    )
     webRouter.post(
       '/project/:Project_id/aemcicd-ai/validar-cambio',
       ...escribir,

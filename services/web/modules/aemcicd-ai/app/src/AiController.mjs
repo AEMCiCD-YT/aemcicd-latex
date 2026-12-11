@@ -297,6 +297,27 @@ async function instrucciones(req, res) {
   )
 }
 
+// Actualizar desde un ZIP (comparación en el navegador): huellas del proyecto y texto de un
+// documento para «Ver diferencias». No llama a ningún modelo ni cobra crédito.
+async function huellasProyecto(req, res) {
+  const { config } = await contexto()
+  if (!config.habilitada || !permitido(req, config)) return res.sendStatus(503)
+  res.set('Cache-Control', 'no-store')
+  res.json(await lectorProyecto.huellas(new ObjectId(req.params.Project_id)))
+}
+
+async function textoDocumento(req, res) {
+  const { config } = await contexto()
+  if (!config.habilitada || !permitido(req, config)) return res.sendStatus(503)
+  const ruta = req.query?.ruta
+  if (typeof ruta !== 'string' || !ruta || ruta.length > 500)
+    throw new ErrorEntrada('Indica la ruta del archivo.')
+  res.set('Cache-Control', 'no-store')
+  res.json(
+    await lectorProyecto.texto(new ObjectId(req.params.Project_id), ruta)
+  )
+}
+
 async function crearInstrucciones(req, res) {
   const { config } = await contexto()
   if (!config.habilitada || !permitido(req, config)) return res.sendStatus(503)
@@ -624,6 +645,8 @@ export default {
   estimar: manejar(estimar),
   instrucciones: manejar(instrucciones),
   crearInstrucciones: manejar(crearInstrucciones),
+  huellasProyecto: manejar(huellasProyecto),
+  textoDocumento: manejar(textoDocumento),
   validarCambio: manejar(validarCambio),
   declaracion: manejar(declaracion),
   validarComentario: manejar(validarComentario),

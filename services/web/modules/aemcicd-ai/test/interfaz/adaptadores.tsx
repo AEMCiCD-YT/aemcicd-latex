@@ -222,6 +222,7 @@ export const useDetachCompileContext = () => ({
       ((window as unknown as { compilaciones?: number }).compilaciones || 0) + 1
   },
 })
+export const useFileTreeData = () => ({ fileTreeData: { _id: 'carpeta-raiz' } })
 export const useRootDoc = () => () => ({ rootResourcePath: 'main.tex' })
 export const useLayoutContext = () => ({
   setView: (vista: string) => Object.assign(window, { vistaElegida: vista }),
