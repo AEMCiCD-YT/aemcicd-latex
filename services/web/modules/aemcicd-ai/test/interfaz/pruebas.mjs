@@ -586,6 +586,11 @@ try {
   assert.equal(subidas.length, 0, 'no sube nada antes de confirmar')
   await page.getByRole('button', { name: 'Actualizar 2 archivos' }).click()
   await page.getByText('Proyecto actualizado (2 archivos).').waitFor()
+  assert.equal(
+    await page.evaluate(() => window.ignorandoExternos),
+    true,
+    'sin el aviso de «Documento actualizado externamente» durante la subida'
+  )
   assert.deepEqual(subidas.map(s => [s.name, s.relativePath]).sort(), [
     ['cap2.tex', 'capitulos/cap2.tex'],
     ['main.tex', 'null'],

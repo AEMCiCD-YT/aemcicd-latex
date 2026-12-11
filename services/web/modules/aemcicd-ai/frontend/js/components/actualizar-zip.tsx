@@ -5,6 +5,7 @@ import getMeta from '@/utils/meta'
 import OLButton from '@/shared/components/ol/ol-button'
 import MaterialIcon from '@/shared/components/material-icon'
 import { useFileTreeData } from '@/shared/context/file-tree-data-context'
+import { useEditorManagerContext } from '@/features/ide-react/context/editor-manager-context'
 import { EntradaZip, comoTexto, hashBlob, huellaTexto, leerZip } from '../zip'
 
 type Estado = 'nuevo' | 'modificado' | 'igual'
@@ -106,6 +107,7 @@ export default function ActualizarZip({
   alTerminar: (r: ResultadoActualizacion) => void
 }) {
   const { fileTreeData } = useFileTreeData()
+  const { setIgnoringExternalUpdates } = useEditorManagerContext()
   const [filas, setFilas] = useState<Fila[] | null>(null)
   const [soloProyecto, setSoloProyecto] = useState<string[]>([])
   const [ignoradas, setIgnoradas] = useState<string[]>([])
@@ -202,19 +204,27 @@ export default function ActualizarZip({
     if (!filas || !fileTreeData) return
     const lista = filas.filter(f => elegidas.has(f.ruta))
     const resultado: ResultadoActualizacion = { actualizados: [], errores: [] }
-    // Primero los archivos de texto principales: si algo falla a mitad, el documento ya está.
-    lista.sort((a, b) => Number(!!b.tipo) - Number(!!a.tipo))
-    for (let i = 0; i < lista.length; i++) {
-      setProgreso([i + 1, lista.length])
-      try {
-        await subir(projectId, fileTreeData._id, lista[i])
-        resultado.actualizados.push(lista[i].ruta)
-      } catch (err) {
-        resultado.errores.push({
-          ruta: lista[i].ruta,
-          motivo: (err as Error).message,
-        })
+    // El archivo abierto se reemplaza desde el servidor: sin esto Overleaf avisa «Documento
+    // actualizado externamente», como si otra persona lo hubiera cambiado.
+    setIgnoringExternalUpdates(true)
+    try {
+      // Primero los archivos de texto principales: si algo falla a mitad, el documento ya está.
+      lista.sort((a, b) => Number(!!b.tipo) - Number(!!a.tipo))
+      for (let i = 0; i < lista.length; i++) {
+        setProgreso([i + 1, lista.length])
+        try {
+          await subir(projectId, fileTreeData._id, lista[i])
+          resultado.actualizados.push(lista[i].ruta)
+        } catch (err) {
+          resultado.errores.push({
+            ruta: lista[i].ruta,
+            motivo: (err as Error).message,
+          })
+        }
       }
+    } finally {
+      // Las actualizaciones llegan al editor por el socket unos instantes después.
+      window.setTimeout(() => setIgnoringExternalUpdates(false), 5000)
     }
     alTerminar(resultado)
   }

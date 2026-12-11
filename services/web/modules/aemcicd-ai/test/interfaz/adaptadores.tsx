@@ -74,6 +74,10 @@ export const useEditorOpenDocContext = () => {
 }
 export const useEditorPropertiesContext = () => ({ showVisual: false })
 export const useEditorManagerContext = () => ({
+  setIgnoringExternalUpdates: (valor: boolean) => {
+    ;(window as unknown as { ignorandoExternos?: boolean }).ignorandoExternos =
+      valor
+  },
   openDocs: { awaitBufferedOps: async () => {} },
   openDocWithId: async (id: string) => {
     if (id === 'generado')
