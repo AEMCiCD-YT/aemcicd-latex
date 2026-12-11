@@ -597,3 +597,63 @@
     border: 1px solid var(--border-primary-themed);
   }
 }
+
+// Actualizar desde un ZIP: lista de archivos para elegir antes de reemplazar.
+.aemcicd-ai-zip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-02);
+  max-height: 45vh;
+  overflow-y: auto;
+  padding: var(--spacing-03);
+  border: 1px solid var(--border-primary-themed);
+  border-radius: var(--border-radius-base);
+  background: var(--bg-secondary-themed);
+  color: var(--content-primary-themed);
+  font-size: var(--font-size-02);
+
+  h6 {
+    margin: var(--spacing-02) 0 0;
+    color: var(--content-secondary-themed);
+    font-size: var(--font-size-01);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  ul {
+    margin: 0;
+    padding-left: 0;
+    list-style: none;
+  }
+
+  li {
+    overflow-wrap: anywhere;
+  }
+
+  summary {
+    cursor: pointer;
+  }
+}
+
+.aemcicd-ai-zip-ruta {
+  font-family: var(--font-family-monospace, monospace);
+}
+
+.aemcicd-ai-zip-diff {
+  max-height: 240px;
+  overflow: auto;
+  margin: var(--spacing-01) 0 var(--spacing-02);
+  padding: var(--spacing-02);
+  background: var(--bg-primary-themed);
+  color: var(--content-primary-themed);
+  font-size: var(--font-size-01);
+  white-space: pre-wrap;
+
+  .mas {
+    color: var(--content-positive, #1a7f37);
+  }
+
+  .menos {
+    color: var(--content-danger);
+  }
+}

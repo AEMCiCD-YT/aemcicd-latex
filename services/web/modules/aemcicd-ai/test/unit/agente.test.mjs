@@ -246,3 +246,46 @@ test('agente: errores e historial se normalizan y acotan', () => {
   )
   assert.equal(h[0].content, 'hola\n\notra')
 })
+
+test('actualizar desde ZIP: huellas de documentos y archivos, y texto para comparar', async () => {
+  const { createHash } = await import('node:crypto')
+  const textos = { 'main.tex': MAIN, 'cap1.tex': CAP1 }
+  const nombres = Object.keys(textos)
+  const l = crearLectorProyecto({
+    obtenerProyecto: async () => ({
+      rootDoc_id: '0',
+      rootFolder: [
+        {
+          docs: nombres.map((n, i) => ({ _id: String(i), name: n })),
+          fileRefs: [],
+          folders: [
+            {
+              name: 'img',
+              docs: [],
+              folders: [],
+              fileRefs: [{ _id: 'f', name: 'logo.png', hash: 'abc123' }],
+            },
+          ],
+        },
+      ],
+    }),
+    obtenerDocumento: async (_, id) => ({
+      lines: textos[nombres[Number(id)]].split('\n'),
+      version: 1,
+    }),
+  })
+  const h = await l.huellas('p')
+  assert.deepEqual(h.documentos.map(d => d.ruta).sort(), [
+    'cap1.tex',
+    'main.tex',
+  ])
+  // Mismo cálculo que el navegador: SHA-256 del texto con las líneas unidas por \n.
+  assert.equal(
+    h.documentos.find(d => d.ruta === 'main.tex').huella,
+    createHash('sha256').update(MAIN).digest('hex')
+  )
+  assert.deepEqual(h.archivos, [{ ruta: 'img/logo.png', hash: 'abc123' }])
+  assert.equal((await l.texto('p', 'cap1.tex')).texto, CAP1)
+  await assert.rejects(l.texto('p', '../secreto.tex'), ErrorEntrada)
+  await assert.rejects(l.texto('p', 'img/logo.png'), ErrorEntrada)
+})

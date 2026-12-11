@@ -25,6 +25,7 @@ import {
   valorar,
 } from '../api'
 import Respuesta from './respuesta'
+import ActualizarZip, { ResultadoActualizacion } from './actualizar-zip'
 import AccionesFase2 from './acciones-fase2'
 import AccionesFase3 from './acciones-fase3'
 import { useSolicitudIA } from '../solicitud-context'
@@ -222,6 +223,24 @@ type Seguimiento = {
   intento: number
   fase: 'esperando' | 'compilando' | 'leyendo' | 'ok' | 'errores'
   errores?: number
+  // Recompilación tras actualizar desde un ZIP: al terminar se pide la revisión con IA.
+  zip?: string[]
+}
+
+// «Hazme un Beamer», «crea un póster»… en la conversación: se usa la función que lee el
+// proyecto completo y entrega un archivo nuevo (el agente solo modifica archivos existentes).
+function documentoPedido(texto: string) {
+  if (
+    !/\b(crea|cre[aá]me|haz|hazme|genera|gen[eé]rame|prepara|prep[aá]rame|arma|[aá]rmame|convierte|pasa|quiero|necesito)\b/i.test(
+      texto
+    )
+  )
+    return null
+  if (/\bp[oó]ster\b/i.test(texto)) return 'poster'
+  // «presentación» sola no basta («la tabla de la presentación de resultados»).
+  if (/\b(beamer|diapositivas|slides)\b|\buna presentaci[oó]n\b/i.test(texto))
+    return 'beamer'
+  return null
 }
 
 function AiPanel() {
@@ -244,6 +263,9 @@ function AiPanel() {
   const [preparando, setPreparando] = useState('')
   const [aviso, setAviso] = useState('')
   const [seguimiento, setSeguimiento] = useState<Seguimiento | null>(null)
+  const [zip, setZip] = useState<File | null>(null)
+  // Mensaje informativo (no error), p. ej. el resumen tras actualizar desde un ZIP.
+  const [nota, setNota] = useState('')
   const [tieneInstrucciones, setTieneInstrucciones] = useState<boolean | null>(
     null
   )
@@ -368,6 +390,7 @@ function AiPanel() {
     setOcupado(true)
     setConfirmacion(null)
     setAviso('')
+    setNota('')
     const { titulo: texto, preferir } = solicitud
     const id = siguienteId.current++
     setTurnos(ts => [
@@ -602,6 +625,15 @@ function AiPanel() {
       setAdjunto(null)
       return
     }
+    const documento = funcion === 'agente' ? documentoPedido(texto) : null
+    if (documento) {
+      iniciar({
+        funcion: documento,
+        titulo: texto,
+        entrada: { pregunta: texto },
+      })
+      return
+    }
     if (funcion === 'agente') {
       iniciar({
         funcion: 'agente',
@@ -654,6 +686,20 @@ function AiPanel() {
     setAviso('')
     setAdjunto(null)
     setRango(null)
+    setZip(null)
+    const firma = new Uint8Array(await archivo.slice(0, 4).arrayBuffer())
+    if (
+      /\.zip$/i.test(archivo.name) ||
+      (firma[0] === 0x50 && firma[1] === 0x4b)
+    ) {
+      if (!permisos.write) {
+        setAviso('Necesitas permiso de edición para actualizar el proyecto.')
+        return
+      }
+      setPestana('chat')
+      setZip(archivo)
+      return
+    }
     try {
       const total = await contarPaginas(archivo)
       if (total && total > MAX_PAGINAS) {
@@ -666,6 +712,57 @@ function AiPanel() {
     }
     await prepararAdjunto(archivo)
   }
+
+  const zipTerminado = (r: ResultadoActualizacion) => {
+    setZip(null)
+    if (r.errores.length)
+      setAviso(
+        `No se pudieron subir ${r.errores.length} archivo(s): ` +
+          r.errores
+            .slice(0, 5)
+            .map(e => `${e.ruta} (${e.motivo})`)
+            .join('; ') +
+          (r.errores.length > 5 ? '…' : '')
+      )
+    if (!r.actualizados.length) return
+    intentoRef.current = 0
+    setSeguimiento({ intento: 0, fase: 'esperando', zip: r.actualizados })
+    window.setTimeout(() => {
+      setSeguimiento(s => (s?.zip ? { ...s, fase: 'compilando' } : s))
+      logAntes.current = logRef.current
+      startCompile()
+    }, 1500)
+  }
+
+  // Tras actualizar desde un ZIP y recompilar, el agente revisa todo el proyecto (con el
+  // costo a la vista) y propone los arreglos; luego sigue el «Seguir arreglando» de siempre.
+  useEffect(() => {
+    if (
+      !seguimiento?.zip ||
+      (seguimiento.fase !== 'ok' && seguimiento.fase !== 'errores')
+    )
+      return
+    const lista = seguimiento.zip
+    const errores = seguimiento.errores
+    setSeguimiento(null)
+    iniciar({
+      funcion: 'agente',
+      titulo: 'Revisa el proyecto actualizado desde el ZIP',
+      entrada: {
+        pregunta:
+          `Acabo de actualizar el proyecto desde un ZIP; cambiaron: ${lista.slice(0, 40).join(', ')}${lista.length > 40 ? '…' : ''}. ` +
+          'Revisa todo el proyecto: que compile, paquetes y bibliotecas que falten, imágenes y archivos referenciados, bibliografía, referencias cruzadas y tablas o figuras que se salgan del margen. Corrige lo necesario con cambios mínimos y explica qué revisar.',
+        ...contextoEditor({ errores: true, seleccion: false, proyecto: true }),
+      },
+    })
+    setNota(
+      `Proyecto actualizado: ${lista.length} ${lista.length === 1 ? 'archivo' : 'archivos'}. ` +
+        (errores
+          ? `La compilación tiene ${errores} ${errores === 1 ? 'error' : 'errores'}.`
+          : 'Compila sin errores.') +
+        ' Confirma el costo para que la IA revise el proyecto.'
+    )
+  })
 
   const crearArchivoInstrucciones = async () => {
     try {
@@ -832,7 +929,10 @@ function AiPanel() {
         ))}
         {seguimiento && (
           <div className="aemcicd-ai-seguimiento" role="status">
-            {seguimiento.fase === 'esperando' && 'Cambio aplicado.'}
+            {seguimiento.fase === 'esperando' &&
+              (seguimiento.zip
+                ? `Proyecto actualizado (${seguimiento.zip.length} ${seguimiento.zip.length === 1 ? 'archivo' : 'archivos'}).`
+                : 'Cambio aplicado.')}
             {(seguimiento.fase === 'compilando' ||
               seguimiento.fase === 'leyendo') && (
               <>
@@ -885,6 +985,19 @@ function AiPanel() {
           <p className="aemcicd-ai-error" role="alert">
             {aviso}
           </p>
+        )}
+        {nota && (
+          <p className="aemcicd-ai-nota" role="status">
+            {nota}
+          </p>
+        )}
+        {zip && (
+          <ActualizarZip
+            projectId={projectId}
+            archivo={zip}
+            alCancelar={() => setZip(null)}
+            alTerminar={zipTerminado}
+          />
         )}
         {rango && (
           <div className="aemcicd-ai-estimacion">
@@ -1027,7 +1140,7 @@ function AiPanel() {
               variant="ghost"
               icon="attach_file"
               disabled={ocupado || !!preparando}
-              accessibilityLabel={`Foto o PDF a LaTeX (hasta ${MAX_PAGINAS} páginas)`}
+              accessibilityLabel={`Adjuntar foto o PDF (hasta ${MAX_PAGINAS} páginas) o un ZIP del proyecto`}
               onClick={() => archivoImagen.current?.click()}
             />
             <span className="aemcicd-ai-pista">Mayús+Enter: nueva línea</span>
@@ -1087,6 +1200,23 @@ function AiPanel() {
             Una foto o un PDF de hasta {MAX_PAGINAS} páginas por consulta.
           </span>
         </button>
+        {permisos.write && (
+          <button
+            type="button"
+            className="aemcicd-ai-herramienta"
+            disabled={ocupado}
+            onClick={() => {
+              archivoImagen.current?.click()
+              setPestana('chat')
+            }}
+          >
+            <strong>Actualizar proyecto desde ZIP</strong>
+            <span>
+              Sube tu versión más reciente: compara archivo por archivo,
+              reemplaza los que elijas y la IA revisa el resultado.
+            </span>
+          </button>
+        )}
         <button
           type="button"
           className="aemcicd-ai-herramienta"
@@ -1181,7 +1311,7 @@ function AiPanel() {
           hidden
           aria-label="Foto o PDF a LaTeX"
           type="file"
-          accept="image/png,image/jpeg,image/webp,application/pdf"
+          accept="image/png,image/jpeg,image/webp,application/pdf,.zip,application/zip,application/x-zip-compressed"
           onChange={e => {
             subir(e.target.files?.[0])
             e.target.value = ''

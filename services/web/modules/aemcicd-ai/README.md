@@ -69,6 +69,34 @@ huella del archivo). Al pulsar «Aplicar», el panel recompila y, si quedan erro
 IA», que abre el chat con todos los errores. Las funciones fijas (fase 2 y 3, atajos, «Aprender
 LaTeX», instrucciones del proyecto) están en la pestaña «Herramientas».
 
+## Actualizar el proyecto desde un ZIP
+
+En el clip de la conversación (o en Herramientas › «Actualizar proyecto desde ZIP») el estudiante
+sube un ZIP con su versión más reciente. Solo quien puede editar el proyecto.
+
+1. **El navegador abre el ZIP** (`frontend/js/zip.ts`, sin dependencias: `DecompressionStream`).
+   Límites: 100 MB de ZIP, 1000 archivos, 50 MB por archivo y 200 MB descomprimidos; cada entrada
+   se descomprime en flujo y se corta al pasar su tamaño declarado. Rutas absolutas o con `..`,
+   ZIP cifrados y ZIP64 se rechazan. Se ignoran los mismos archivos que Overleaf no importa
+   (`.aux`, `.log`, `__MACOSX`…). El servidor nunca descomprime.
+2. **Comparación sin IA ni costo.** `GET /project/:id/aemcicd-ai/huellas` devuelve el SHA-256 de
+   cada documento (líneas unidas con `\n`, como las guarda Overleaf) y el hash de Overleaf de cada
+   archivo binario (SHA-1 de blob de Git). El navegador calcula lo mismo y clasifica en
+   modificados, nuevos, iguales y «solo en el proyecto» (que nunca se borran). «Ver diferencias»
+   pide el texto actual con `GET …/aemcicd-ai/texto?ruta=`. Si todo el ZIP está dentro de una
+   carpeta que no existe en el proyecto, se compara sin ella.
+3. **Actualizar.** Los archivos marcados se suben por la ruta normal de Overleaf
+   (`POST /project/:id/upload`, con `relativePath` para crear carpetas), que reemplaza el archivo
+   existente y deja la versión anterior en el Historial.
+4. **Revisión.** Se recompila y el agente revisa todo el proyecto (con estimación de costo) y
+   propone arreglos; después sigue el «Seguir arreglando» habitual.
+
+Las dos rutas exigen permiso de escritura y la IA habilitada; no llaman a ningún modelo.
+
+En la conversación, pedir «hazme un Beamer», «crea una presentación» o «prepara un póster» usa
+las funciones `beamer`/`poster`, que leen todo el proyecto y entregan un archivo nuevo: el agente
+solo modifica archivos existentes.
+
 ## Fase 2: revisión, gráficas y plataforma
 
 | Función               | Nivel       | Acceso                                                                                                |
